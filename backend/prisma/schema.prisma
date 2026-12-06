@@ -55,6 +55,37 @@ enum HoldingStatus {
   CLOSED
 }
 
+enum IncomeType {
+  DIVIDEND
+  INTEREST
+  COUPON
+  RENTAL
+  FUND_DISTRIBUTION
+  OTHER
+}
+
+enum RiskTolerance {
+  VERY_LOW
+  LOW
+  MODERATE
+  HIGH
+  VERY_HIGH
+}
+
+enum InvestmentHorizon {
+  LESS_THAN_1_YEAR
+  ONE_TO_3_YEARS
+  THREE_TO_5_YEARS
+  FIVE_TO_10_YEARS
+  MORE_THAN_10_YEARS
+}
+
+enum InvestmentExperience {
+  BEGINNER
+  INTERMEDIATE
+  EXPERIENCED
+}
+
 // ==========================================
 // USERS
 // ==========================================
@@ -72,6 +103,8 @@ model User {
   watchlists Watchlist[]
   sessions   Session[]
   portfolios Portfolio[]
+
+  riskProfile RiskProfile?
 
   @@index([createdAt])
 }
@@ -119,6 +152,32 @@ model Portfolio {
 }
 
 // ==========================================
+// INVESTMENT RISK PROFILES
+// ==========================================
+
+model RiskProfile {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  riskTolerance     RiskTolerance
+  investmentHorizon InvestmentHorizon
+  experience        InvestmentExperience
+
+  objectives String[] @default([])
+
+  preferredCurrency String   @default("USD")
+  preferredRegions  String[] @default([])
+
+  annualInvestmentBudget Decimal? @db.Decimal(30, 8)
+
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==========================================
 // EXCHANGES
 // ==========================================
 
@@ -138,7 +197,6 @@ model Exchange {
 
 // ==========================================
 // ASSETS
-// Stocks, crypto and other investments
 // ==========================================
 
 model Asset {
@@ -153,7 +211,6 @@ model Asset {
   logoUrl     String?
   currency    String  @default("USD")
 
-  // External provider identifiers
   coingeckoId String? @unique
 
   metadata Json?
@@ -175,7 +232,6 @@ model Asset {
 
 // ==========================================
 // ASSET LISTINGS
-// Connects assets to exchanges
 // ==========================================
 
 model AssetListing {
@@ -199,7 +255,6 @@ model AssetListing {
 
 // ==========================================
 // MARKET QUOTES
-// Latest and historical quote snapshots
 // ==========================================
 
 model MarketQuote {
@@ -223,7 +278,6 @@ model MarketQuote {
 
 // ==========================================
 // MARKET CANDLES
-// Historical OHLCV market data
 // ==========================================
 
 model MarketCandle {
@@ -251,7 +305,6 @@ model MarketCandle {
 
 // ==========================================
 // PORTFOLIO HOLDINGS
-// Manually recorded existing investments
 // ==========================================
 
 model Holding {
@@ -271,9 +324,10 @@ model Holding {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  portfolio  Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
-  asset      Asset            @relation(fields: [assetId], references: [id], onDelete: Restrict)
-  valuations AssetValuation[]
+  portfolio     Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  asset         Asset            @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  valuations    AssetValuation[]
+  incomeRecords IncomeRecord[]
 
   @@index([portfolioId])
   @@index([assetId])
@@ -282,7 +336,6 @@ model Holding {
 
 // ==========================================
 // ASSET VALUATIONS
-// Historical investment valuations
 // ==========================================
 
 model AssetValuation {
@@ -302,6 +355,34 @@ model AssetValuation {
   holding Holding @relation(fields: [holdingId], references: [id], onDelete: Cascade)
 
   @@index([holdingId, valuedAt])
+}
+
+// ==========================================
+// INVESTMENT INCOME RECORDS
+// Actual income received by the user
+// ==========================================
+
+model IncomeRecord {
+  id        String @id @default(cuid())
+  holdingId String
+
+  type     IncomeType
+  amount   Decimal    @db.Decimal(30, 12)
+  currency String
+
+  receivedAt DateTime
+
+  source String?
+  notes  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  holding Holding @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+
+  @@index([holdingId])
+  @@index([receivedAt])
+  @@index([type, receivedAt])
 }
 
 // ==========================================
