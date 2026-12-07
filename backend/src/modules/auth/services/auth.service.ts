@@ -22,6 +22,7 @@ if (!JWT_SECRET || JWT_SECRET.length < 40) {
 const JWT_KEY = new TextEncoder().encode(JWT_SECRET);
 
 const JWT_ISSUER = process.env.AUTH_ISSUER || "finpulse-ai";
+
 const JWT_AUDIENCE =
   process.env.AUTH_AUDIENCE || "finpulse-ai-users";
 
@@ -37,7 +38,9 @@ if (
   REFRESH_TOKEN_EXPIRES_DAYS < 1 ||
   REFRESH_TOKEN_EXPIRES_DAYS > 90
 ) {
-  throw new Error("Refresh-token expiry must be between 1 and 90 days.");
+  throw new Error(
+    "Refresh-token expiry must be between 1 and 90 days."
+  );
 }
 
 // ==========================================
@@ -59,7 +62,9 @@ export class AuthError extends Error {
 // ==========================================
 
 function hashRefreshToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+  return createHash("sha256")
+    .update(token)
+    .digest("hex");
 }
 
 function generateRefreshToken(): string {
@@ -68,7 +73,8 @@ function generateRefreshToken(): string {
 
 function getRefreshExpiry(): Date {
   return new Date(
-    Date.now() + REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000
+    Date.now() +
+      REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000
   );
 }
 
@@ -81,13 +87,31 @@ async function generateAccessToken(
     email,
     sid: sessionId,
   })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({
+      alg: "HS256",
+      typ: "JWT",
+    })
     .setSubject(userId)
     .setIssuer(JWT_ISSUER)
     .setAudience(JWT_AUDIENCE)
     .setIssuedAt()
     .setExpirationTime(ACCESS_TOKEN_EXPIRES_IN)
     .sign(JWT_KEY);
+}
+
+// ==========================================
+// PRISMA ERROR HANDLING
+// ==========================================
+
+function isPrismaUniqueConstraintError(
+  error: unknown
+): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "P2002"
+  );
 }
 
 // ==========================================
@@ -113,58 +137,83 @@ function publicUser(user: {
 // ==========================================
 
 export async function registerUser(input: RegisterInput) {
+  // Check whether the email already exists.
   const existingUser = await prisma.user.findUnique({
-    where: { email: input.email },
+    where: {
+      email: input.email,
+    },
   });
 
   if (existingUser) {
-    throw new AuthError("An account with this email already exists.", 409);
+    throw new AuthError(
+      "An account with this email already exists.",
+      409
+    );
   }
 
+  // Hash password using Argon2id.
   const passwordHash = await argon2.hash(input.password, {
     type: argon2.argon2id,
   });
 
+  // Generate a secure refresh token.
   const refreshToken = generateRefreshToken();
 
-  const user = await prisma.user.create({
-    data: {
-      name: input.name,
-      email: input.email,
-      passwordHash,
-      sessions: {
-        create: {
-          tokenHash: hashRefreshToken(refreshToken),
-          expiresAt: getRefreshExpiry(),
+  try {
+    // Create user and initial session together.
+    const user = await prisma.user.create({
+      data: {
+        name: input.name,
+        email: input.email,
+        passwordHash,
+        sessions: {
+          create: {
+            tokenHash: hashRefreshToken(refreshToken),
+            expiresAt: getRefreshExpiry(),
+          },
         },
       },
-    },
-    include: {
-      sessions: {
-        select: { id: true },
+      include: {
+        sessions: {
+          select: {
+            id: true,
+          },
+        },
       },
-    },
-  });
+    });
 
-  const session = user.sessions[0];
+    const session = user.sessions[0];
 
-  if (!session) {
-    throw new Error("Failed to create authentication session.");
+    if (!session) {
+      throw new Error(
+        "Failed to create authentication session."
+      );
+    }
+
+    const accessToken = await generateAccessToken(
+      user.id,
+      user.email,
+      session.id
+    );
+
+    return {
+      user: publicUser(user),
+      accessToken,
+      refreshToken,
+      tokenType: "Bearer",
+      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+    };
+  } catch (error) {
+    // Handle simultaneous registration attempts.
+    if (isPrismaUniqueConstraintError(error)) {
+      throw new AuthError(
+        "An account with this email already exists.",
+        409
+      );
+    }
+
+    throw error;
   }
-
-  const accessToken = await generateAccessToken(
-    user.id,
-    user.email,
-    session.id
-  );
-
-  return {
-    user: publicUser(user),
-    accessToken,
-    refreshToken,
-    tokenType: "Bearer",
-    expiresIn: ACCESS_TOKEN_EXPIRES_IN,
-  };
 }
 
 // ==========================================
@@ -173,11 +222,16 @@ export async function registerUser(input: RegisterInput) {
 
 export async function loginUser(input: LoginInput) {
   const user = await prisma.user.findUnique({
-    where: { email: input.email },
+    where: {
+      email: input.email,
+    },
   });
 
   if (!user || !user.isActive) {
-    throw new AuthError("Invalid email or password.", 401);
+    throw new AuthError(
+      "Invalid email or password.",
+      401
+    );
   }
 
   const passwordMatches = await argon2.verify(
@@ -186,7 +240,10 @@ export async function loginUser(input: LoginInput) {
   );
 
   if (!passwordMatches) {
-    throw new AuthError("Invalid email or password.", 401);
+    throw new AuthError(
+      "Invalid email or password.",
+      401
+    );
   }
 
   const refreshToken = generateRefreshToken();
@@ -220,12 +277,19 @@ export async function loginUser(input: LoginInput) {
 
 export async function refreshAccessToken(token: string) {
   const currentTokenHash = hashRefreshToken(token);
+
   const newRefreshToken = generateRefreshToken();
+
   const now = new Date();
 
+  // Find the session associated with this refresh token.
   const session = await prisma.session.findUnique({
-    where: { tokenHash: currentTokenHash },
-    include: { user: true },
+    where: {
+      tokenHash: currentTokenHash,
+    },
+    include: {
+      user: true,
+    },
   });
 
   if (
@@ -234,16 +298,28 @@ export async function refreshAccessToken(token: string) {
     session.expiresAt <= now ||
     !session.user.isActive
   ) {
-    throw new AuthError("Invalid or expired refresh token.", 401);
+    throw new AuthError(
+      "Invalid or expired refresh token.",
+      401
+    );
   }
 
-  // Atomically rotate the token. A reused token cannot refresh again.
+  // Generate the new access token before rotating refresh token.
+  const accessToken = await generateAccessToken(
+    session.user.id,
+    session.user.email,
+    session.id
+  );
+
+  // Atomically rotate the refresh token.
   const result = await prisma.session.updateMany({
     where: {
       id: session.id,
       tokenHash: currentTokenHash,
       revokedAt: null,
-      expiresAt: { gt: now },
+      expiresAt: {
+        gt: now,
+      },
     },
     data: {
       tokenHash: hashRefreshToken(newRefreshToken),
@@ -252,15 +328,13 @@ export async function refreshAccessToken(token: string) {
     },
   });
 
+  // Prevent the same refresh token from being used twice.
   if (result.count !== 1) {
-    throw new AuthError("Invalid or expired refresh token.", 401);
+    throw new AuthError(
+      "Invalid or expired refresh token.",
+      401
+    );
   }
-
-  const accessToken = await generateAccessToken(
-    session.user.id,
-    session.user.email,
-    session.id
-  );
 
   return {
     accessToken,

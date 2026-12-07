@@ -307,6 +307,7 @@ model MarketCandle {
 // PORTFOLIO HOLDINGS
 // ==========================================
 
+
 model Holding {
   id          String @id @default(cuid())
   portfolioId String
@@ -324,7 +325,7 @@ model Holding {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  portfolio     Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  portfolio     Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Restrict)
   asset         Asset            @relation(fields: [assetId], references: [id], onDelete: Restrict)
   valuations    AssetValuation[]
   incomeRecords IncomeRecord[]
@@ -333,6 +334,7 @@ model Holding {
   @@index([assetId])
   @@index([portfolioId, status])
 }
+
 
 // ==========================================
 // ASSET VALUATIONS
